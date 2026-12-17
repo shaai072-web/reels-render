@@ -1,0 +1,64 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: job id
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: render
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Fetch job files
+        env:
+          ID: ${{ inputs.id }}
+        run: |
+          git fetch origin jobs
+          git checkout origin/jobs -- "jobs/$ID"
+          ls -la "jobs/$ID"
+      - name: Render
+        env:
+          ID: ${{ inputs.id }}
+        run: node render.mjs "jobs/$ID" "out/$ID.mp4"
+      - name: Publish video to site branch and clean job branch
+        env:
+          ID: ${{ inputs.id }}
+        run: |
+          set -e
+          git config user.name "render-bot"
+          git config user.email "render-bot@users.noreply.github.com"
+          REPO_URL="$(git remote get-url origin)"
+          rm -rf /tmp/site && mkdir /tmp/site && cd /tmp/site
+          git init -q
+          git remote add origin "$REPO_URL"
+          git config user.name "render-bot"
+          git config user.email "render-bot@users.noreply.github.com"
+          git config http.https://github.com/.extraheader "$(git -C "$GITHUB_WORKSPACE" config --get http.https://github.com/.extraheader)"
+          if git fetch -q origin site; then git checkout -q -b new FETCH_HEAD; else git checkout -q --orphan new; fi
+          mkdir -p videos
+          cp "$GITHUB_WORKSPACE/out/$ID.mp4" "videos/$ID.mp4"
+          touch .nojekyll
+          ls -1 videos | sort | head -n -10 | while read f; do rm -f "videos/$f"; done
+          git checkout -q --orphan fresh
+          git add -A
+          git commit -q -m "video $ID"
+          git push -q -f origin fresh:site
+          rm -rf /tmp/empty && mkdir /tmp/empty && cd /tmp/empty
+          git init -q
+          git remote add origin "$REPO_URL"
+          git config user.name "render-bot"
+          git config user.email "render-bot@users.noreply.github.com"
+          git config http.https://github.com/.extraheader "$(git -C "$GITHUB_WORKSPACE" config --get http.https://github.com/.extraheader)"
+          echo "empty" > README.md
+          git add -A
+          git commit -q -m "reset"
+          git push -q -f origin HEAD:jobs
